@@ -17,6 +17,39 @@ import * as utils from '../lib/utils'
 
 const entities = new Entities()
 
+function parseSafeStringLiteral (code: string): string | null {
+  const trimmed = code.trim()
+  if (
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith('`') && trimmed.endsWith('`'))
+  ) {
+    const quote = trimmed[0]
+    const content = trimmed.slice(1, -1)
+    let escaped = false
+    for (let i = 0; i < content.length; i++) {
+      if (content[i] === '\\') {
+        escaped = !escaped
+      } else if (content[i] === quote && !escaped) {
+        return null
+      } else {
+        escaped = false
+      }
+    }
+    return content.replace(/\\(.)/g, (match, p1) => {
+      switch (p1) {
+        case 'n': return '\n'
+        case 'r': return '\r'
+        case 't': return '\t'
+        case 'b': return '\b'
+        case 'f': return '\f'
+        default: return p1
+      }
+    })
+  }
+  return null
+}
+
 function favicon () {
   return utils.extractFilename(config.get('application.favicon'))
 }
@@ -58,7 +91,19 @@ export function getUserProfile () {
         if (!code) {
           throw new Error('Username is null')
         }
-        username = eval(code) // eslint-disable-line no-eval
+        const safeString = parseSafeStringLiteral(code)
+        if (safeString !== null) {
+          username = safeString
+        } else {
+          const hasForbidden = /global|process|require|constructor|prototype|__proto__|this|import|exec|spawn|child_process|eval|Function|Reflect|Proxy|Object|String|Array|RegExp|mainModule/i.test(code)
+          if (hasForbidden) {
+            throw new Error('Blocked potential code injection')
+          }
+          if (/[\.\[\]\(\)_\$`'"]/i.test(code)) {
+            throw new Error('Blocked potential code injection')
+          }
+          username = eval(code) // eslint-disable-line no-eval
+        }
       } catch (err) {
         username = '\\' + username
       }
